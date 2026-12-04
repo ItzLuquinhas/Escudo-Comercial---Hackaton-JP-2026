@@ -1,12 +1,11 @@
 <script setup>
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Download, LocateFixed, Search, Trash2 } from '@lucide/vue'
-import { useAuthStore } from '../stores/auth'
+import { LocateFixed, Plus, Search } from '@lucide/vue'
+import UpgradeNotice from '../components/UpgradeNotice.vue'
 import { useBusinessStore } from '../stores/business'
-import { api, errorMessage } from '../api'
+import { api, errorMessage, isUpgrade } from '../api'
 
-const auth = useAuthStore()
 const biz = useBusinessStore()
 const router = useRouter()
 
@@ -22,18 +21,29 @@ const criticalItems = [
   { key: 'has_machines', label: 'Máquinas elétricas e fornos' },
   { key: 'has_glass_front', label: 'Vitrine grande de vidro na fachada' },
 ]
-
-const form = reactive({
+const emptyForm = () => ({
   name: '', sector: 'alimentacao', street: '', city: '', state: '', postal_code: '',
   latitude: null, longitude: null, team_size: 1,
   has_floor_stock: false, has_freezers: false, has_machines: false, has_glass_front: false,
-  ...(biz.business ?? {}),
 })
 
+const editingId = ref(biz.business?.id ?? null) // vazio = estabelecimento novo
+const form = reactive({ ...emptyForm(), ...(biz.business ?? {}) })
 const saving = ref(false)
 const error = ref('')
+const upgrade = ref('')
 const locStatus = ref(form.latitude !== null ? 'Localização já definida.' : '')
 const candidates = ref([])
+const confirmingDelete = ref(false)
+
+function edit(b) {
+  editingId.value = b ? b.id : null
+  Object.assign(form, emptyForm(), b ?? {})
+  locStatus.value = b && b.latitude !== null ? 'Localização já definida.' : ''
+  candidates.value = []
+  error.value = upgrade.value = ''
+  confirmingDelete.value = false
+}
 
 function useMyLocation() {
   if (!navigator.geolocation) {
@@ -74,46 +84,29 @@ function pickCandidate(c) {
 }
 
 async function save() {
-  error.value = ''
+  error.value = upgrade.value = ''
   if (form.latitude === null || form.longitude === null) {
     error.value = 'Defina a localização do negócio para calcularmos o risco no seu endereço.'
     return
   }
   saving.value = true
   try {
-    await biz.save({ ...form })
+    const saved = await biz.save({ ...form }, editingId.value)
+    editingId.value = saved.id
     router.push({ name: 'inicio' })
   } catch (e) {
-    error.value = errorMessage(e)
+    if (isUpgrade(e)) upgrade.value = errorMessage(e)
+    else error.value = errorMessage(e)
   } finally {
     saving.value = false
   }
 }
 
-// ----- Privacidade (LGPD) -----
-const confirmingDelete = ref(false)
-const deletePassword = ref('')
-
-async function exportData() {
+async function removeBusiness() {
   try {
-    const data = await api.get('/auth/me/export/')
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = 'meus-dados-escudo-comercial.json'
-    a.click()
-    URL.revokeObjectURL(a.href)
-  } catch (e) {
-    error.value = errorMessage(e)
-  }
-}
-
-async function deleteAccount() {
-  try {
-    await api.del('/auth/me/', { password: deletePassword.value })
-    biz.reset()
-    auth.user = null
-    router.replace({ name: 'entrar' })
+    await biz.remove(editingId.value)
+    edit(biz.business)
+    if (!biz.business) router.push({ name: 'perfil' })
   } catch (e) {
     error.value = errorMessage(e)
   }
@@ -128,6 +121,17 @@ async function deleteAccount() {
         {{ biz.business ? 'Ao salvar, o plano de ação é recalculado e o que você já marcou continua marcado.' : 'Conte sobre o seu negócio para montarmos um plano de ação sob medida.' }}
       </p>
     </div>
+
+    <!-- Estabelecimentos -->
+    <div v-if="biz.list.length" class="flex flex-wrap gap-2" role="tablist" aria-label="Estabelecimentos">
+      <button v-for="b in biz.list" :key="b.id" role="tab" :aria-selected="editingId === b.id" type="button"
+              class="rounded-xl border-2 px-3 py-2 text-sm font-semibold"
+              :class="editingId === b.id ? 'border-shield-800 bg-shield-50 text-shield-900' : 'border-slate-200 bg-white text-slate-600'"
+              @click="edit(b)">{{ b.name }}</button>
+      <button type="button" class="btn-secondary" @click="edit(null)"><Plus class="size-4" aria-hidden="true" /> Novo endereço</button>
+    </div>
+
+    <UpgradeNotice v-if="upgrade" title="Mais endereços no plano Pro" :message="upgrade" />
 
     <form class="card space-y-5" @submit.prevent="save">
       <div>
@@ -183,7 +187,7 @@ async function deleteAccount() {
       </div>
 
       <fieldset>
-        <legend class="label">O que existe no seu espaço (muda o plano de ação)</legend>
+        <legend class="label">O que existe no seu espaço (muda o plano de ação e os alertas)</legend>
         <div class="space-y-2">
           <label v-for="item in criticalItems" :key="item.key" class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
             <span class="text-sm font-medium">{{ item.label }}</span>
@@ -193,20 +197,14 @@ async function deleteAccount() {
       </fieldset>
 
       <p v-if="error" role="alert" class="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{{ error }}</p>
-      <button type="submit" class="btn-primary w-full" :disabled="saving">{{ saving ? 'Salvando…' : 'Salvar e atualizar plano de ação' }}</button>
+      <button type="submit" class="btn-primary w-full" :disabled="saving">{{ saving ? 'Salvando…' : editingId ? 'Salvar e atualizar plano de ação' : 'Cadastrar estabelecimento' }}</button>
     </form>
 
-    <section class="card space-y-3">
-      <h2 class="font-display text-lg font-bold">Privacidade e seus dados</h2>
-      <p class="text-sm text-slate-600">Você pode baixar uma cópia dos seus dados ou excluir a conta a qualquer momento.</p>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn-secondary" @click="exportData"><Download class="size-4" aria-hidden="true" /> Baixar meus dados</button>
-        <button type="button" class="btn-secondary" @click="confirmingDelete = !confirmingDelete"><Trash2 class="size-4" aria-hidden="true" /> Excluir minha conta</button>
-      </div>
+    <section v-if="editingId" class="card space-y-3">
+      <button type="button" class="text-sm text-rose-700 underline" @click="confirmingDelete = !confirmingDelete">Excluir este estabelecimento</button>
       <div v-if="confirmingDelete" class="space-y-3 rounded-xl bg-rose-50 p-4">
-        <p class="text-sm text-rose-900">Isso apaga sua conta, seu negócio e o plano de ação. Não dá para desfazer. Digite sua senha para confirmar.</p>
-        <input v-model="deletePassword" type="password" autocomplete="current-password" class="field" aria-label="Senha para confirmar a exclusão" />
-        <button type="button" class="btn-danger" :disabled="!deletePassword" @click="deleteAccount">Excluir definitivamente</button>
+        <p class="text-sm text-rose-900">Isso apaga o plano de ação, as fotos e os laudos deste estabelecimento. Não dá para desfazer.</p>
+        <button type="button" class="btn-danger" @click="removeBusiness">Excluir definitivamente</button>
       </div>
     </section>
   </div>

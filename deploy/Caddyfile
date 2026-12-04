@@ -1,0 +1,39 @@
+# Variáveis (vêm do .env.prod): SITE_ADDRESS (ex.: escudo.seudominio.com.br) e ADMIN_PATH (ex.: painel-x7k2/).
+# Com um domínio real, o Caddy obtém e renova o certificado HTTPS sozinho.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	request_body {
+		max_size 10MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(self), geolocation=(self), microphone=()"
+		-Server
+	}
+
+	@api path /api/* /static/*
+	handle @api {
+		reverse_proxy backend:8000
+	}
+
+	@admin path /{$ADMIN_PATH}*
+	handle @admin {
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		root * /srv/www
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		header /sw.js Cache-Control "no-cache"
+		header /index.html Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

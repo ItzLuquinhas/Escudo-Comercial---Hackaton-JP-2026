@@ -1,8 +1,14 @@
+from django.conf import settings
+
 from .models import AuditLog
 
 
 def client_ip(request):
-    # Atrás de um proxy (Nginx) o REMOTE_ADDR é o do proxy. Na Fase 4 configuramos o IP real com segurança.
+    """IP do cliente. Atrás de UM proxy confiável que sobrescreve o X-Forwarded-For, vale o último valor."""
+    if settings.BEHIND_PROXY:
+        forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        if forwarded:
+            return forwarded.split(",")[-1].strip() or None
     return request.META.get("REMOTE_ADDR") or None
 
 

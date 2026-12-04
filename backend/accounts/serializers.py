@@ -3,14 +3,21 @@ from django.contrib.auth.password_validation import validate_password
 from django.utils import timezone
 from rest_framework import serializers
 
+from .models import TOTPDevice
+
 User = get_user_model()
 
 
 class UserSerializer(serializers.ModelSerializer):
+    two_factor = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "email", "full_name")
+        fields = ("id", "email", "full_name", "is_staff", "two_factor")
         read_only_fields = fields
+
+    def get_two_factor(self, obj):
+        return TOTPDevice.objects.filter(user=obj, confirmed=True).exists()
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -46,3 +53,5 @@ class RegisterSerializer(serializers.Serializer):
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(trim_whitespace=False)
+    otp = serializers.CharField(required=False, allow_blank=True, max_length=10)
+    device = serializers.CharField(required=False, allow_blank=True, max_length=80)

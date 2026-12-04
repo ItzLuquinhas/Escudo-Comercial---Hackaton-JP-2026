@@ -1,0 +1,90 @@
+# Produção: tudo em rede interna; só o Caddy (portas 80/443) fica exposto.
+# Uso:  docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# Primeira vez: veja a seção "Produção" do README (criar o banco e os usuários com deploy/sql/init.sh).
+x-backend: &backend
+  build: ./backend
+  image: escudo-backend
+  env_file: .env.prod
+  restart: unless-stopped
+
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      APP_DB_PASSWORD: ${DB_PASSWORD}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD}
+    volumes:
+      - mssql_data:/var/opt/mssql
+      - ./deploy/sql:/sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]  # só cache e limites de requisição
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    environment:
+      DB_USER: ${MIGRATOR_DB_USER:-escudo_migrator}
+      DB_PASSWORD: ${MIGRATOR_DB_PASSWORD}
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  backend:
+    <<: *backend
+    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "60", "--access-logfile", "-"]
+    volumes:
+      - media_data:/app/media
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  worker:  # avalia o risco e envia os alertas a cada 10 minutos
+    <<: *backend
+    command: ["python", "manage.py", "send_alerts", "--loop", "600"]
+    volumes:
+      - media_data:/app/media
+    depends_on:
+      backend: { condition: service_healthy }
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+      ADMIN_PATH: ${DJANGO_ADMIN_URL:-admin/}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend: { condition: service_healthy }
+
+volumes:
+  mssql_data:
+  media_data:
+  caddy_data:
+  caddy_config:

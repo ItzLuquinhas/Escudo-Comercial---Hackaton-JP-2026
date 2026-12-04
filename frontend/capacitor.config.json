@@ -1,0 +1,6 @@
+{
+  "appId": "br.com.escudocomercial.app",
+  "appName": "Escudo Comercial",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" }
+}

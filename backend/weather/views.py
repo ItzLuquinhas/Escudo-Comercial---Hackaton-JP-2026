@@ -6,38 +6,38 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from business.models import Business
+from billing.plans import current_plan
+from business.access import get_business
+from notifications.services import mark_opened
 
-from .risk import assess, demo_storm
-from .services import fetch_forecast, fetch_inmet_alerts, local_alerts, search_city
+from .evaluate import NoLocation, WeatherUnavailable, evaluate
+from .risk import demo_storm
+from .services import search_city
 
 log = logging.getLogger(__name__)
 
 
 class RiskView(APIView):
     def get(self, request):
-        business = Business.objects.filter(owner=request.user).first()
-        if business is None:
-            return Response({"detail": "Cadastre os dados do seu negócio primeiro.", "code": "no_business"},
-                            status=status.HTTP_404_NOT_FOUND)
+        business = get_business(request)
 
         if settings.DEMO_MODE and request.query_params.get("simulate") == "storm":
-            return Response(demo_storm())
-
-        if business.latitude is None or business.longitude is None:
-            return Response({"detail": "Defina a localização do seu negócio no perfil.", "code": "no_location"},
-                            status=status.HTTP_400_BAD_REQUEST)
+            data = demo_storm()
+            data.update({"plan": current_plan(request.user), "business_id": business.pk})
+            return Response(data)
 
         try:
-            forecast = fetch_forecast(float(business.latitude), float(business.longitude))
-        except (requests.RequestException, KeyError, ValueError) as exc:
-            log.warning("Previsão indisponível: %s", exc)
+            data = evaluate(business)
+        except NoLocation:
+            return Response({"detail": "Defina a localização do seu negócio no perfil.", "code": "no_location"},
+                            status=status.HTTP_400_BAD_REQUEST)
+        except WeatherUnavailable:
             return Response({"detail": "Não conseguimos consultar a previsão agora. Tente de novo em instantes.",
                              "code": "weather_unavailable"}, status=status.HTTP_502_BAD_GATEWAY)
 
-        raw_alerts = fetch_inmet_alerts()
-        alerts = local_alerts(raw_alerts, business.city, business.state)
-        return Response(assess(forecast, alerts, inmet_ok=raw_alerts is not None))
+        if data["level"] != "none":
+            mark_opened(business)  # a pessoa abriu o app depois do alerta (métrica da hipótese)
+        return Response(data)
 
 
 class GeocodeView(APIView):

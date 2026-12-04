@@ -8,6 +8,7 @@ export const useRiskStore = defineStore('risk', () => {
   const errorCode = ref('')
   const loading = ref(false)
   const simulate = ref(false)
+  const businessId = ref(null)
   const now = ref(Date.now())
   let tick = null
   let poll = null
@@ -23,11 +24,13 @@ export const useRiskStore = defineStore('risk', () => {
   })
 
   async function refresh() {
+    if (!businessId.value) return
     loading.value = true
     error.value = ''
     errorCode.value = ''
     try {
-      data.value = await api.get('/weather/risk/' + (simulate.value ? '?simulate=storm' : ''))
+      const sim = simulate.value ? '&simulate=storm' : ''
+      data.value = await api.get(`/weather/risk/?business=${businessId.value}${sim}`)
     } catch (e) {
       data.value = null
       error.value = errorMessage(e)
@@ -37,8 +40,9 @@ export const useRiskStore = defineStore('risk', () => {
     }
   }
 
-  function start() {
+  function start(id) {
     stop()
+    businessId.value = id
     refresh()
     tick = setInterval(() => (now.value = Date.now()), 1000)
     poll = setInterval(refresh, 5 * 60 * 1000)
@@ -55,5 +59,5 @@ export const useRiskStore = defineStore('risk', () => {
     refresh()
   }
 
-  return { data, error, errorCode, loading, simulate, msLeft, parts, refresh, start, stop, setSimulation }
+  return { data, error, errorCode, loading, simulate, msLeft, parts, now, refresh, start, stop, setSimulation }
 })

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { api } from '../api'
+import { api, clearOfflineCache, NATIVE, tokenStore } from '../api'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
@@ -9,7 +9,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function init() {
     try {
-      await api.get('/auth/csrf/') // recebe o cookie CSRF
+      if (!NATIVE) await api.get('/auth/csrf/') // recebe o cookie CSRF
       user.value = await api.get('/auth/me/')
     } catch {
       user.value = null
@@ -17,16 +17,29 @@ export const useAuthStore = defineStore('auth', () => {
     ready.value = true
   }
 
-  async function login(email, password) {
-    user.value = await api.post('/auth/login/', { email, password })
+  async function login(email, password, otp = '') {
+    if (NATIVE) {
+      const data = await api.post('/auth/token/', { email, password, otp, device: navigator.userAgent.slice(0, 60) })
+      tokenStore.set(data.token)
+      user.value = data.user
+    } else {
+      user.value = await api.post('/auth/login/', { email, password, otp })
+    }
   }
 
   async function register(payload) {
-    user.value = await api.post('/auth/register/', payload)
+    await api.post('/auth/register/', payload)
+    await login(payload.email, payload.password)
   }
 
   async function logout() {
-    try { await api.post('/auth/logout/') } finally { user.value = null }
+    try {
+      await (NATIVE ? api.del('/auth/token/') : api.post('/auth/logout/'))
+    } finally {
+      tokenStore.clear()
+      user.value = null
+      clearOfflineCache()
+    }
   }
 
   return { user, ready, isLoggedIn, init, login, register, logout }

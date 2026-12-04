@@ -1,6 +1,12 @@
+import hashlib
+import secrets
+from datetime import timedelta
+
+from django.conf import settings
 from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.utils import timezone
 
 
 class UserManager(BaseUserManager):
@@ -40,3 +46,37 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.email
+
+
+class ApiToken(models.Model):
+    """Token de acesso do app nativo. Guardamos só o hash: o valor real aparece uma única vez."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="api_tokens")
+    key_hash = models.CharField(max_length=64, unique=True)
+    device = models.CharField(max_length=80, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    @staticmethod
+    def hash_key(key):
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    @classmethod
+    def issue(cls, user, device="", days=30):
+        key = secrets.token_urlsafe(32)
+        obj = cls.objects.create(
+            user=user, key_hash=cls.hash_key(key), device=device[:80],
+            expires_at=timezone.now() + timedelta(days=days),
+        )
+        return key, obj
+
+
+class TOTPDevice(models.Model):
+    """Segundo fator (aplicativo autenticador). O segredo é guardado criptografado."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="totp")
+    secret_enc = models.CharField(max_length=200)
+    confirmed = models.BooleanField(default=False)
+    last_step = models.BigIntegerField(default=0)  # impede reutilizar o mesmo código
+    created_at = models.DateTimeField(auto_now_add=True)

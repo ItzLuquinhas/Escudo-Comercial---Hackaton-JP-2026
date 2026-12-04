@@ -1,19 +1,26 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { CloudRainWind, ShieldCheck } from '@lucide/vue'
+import { CloudRainWind, MessageCircle, ShieldCheck, ZapOff } from '@lucide/vue'
 import ChecklistGroup from '../components/ChecklistGroup.vue'
 import { useBusinessStore } from '../stores/business'
+import { usePlanStore } from '../stores/plan'
 import { useRiskStore } from '../stores/risk'
-import { errorMessage } from '../api'
+import { api, errorMessage } from '../api'
 
 const biz = useBusinessStore()
 const risk = useRiskStore()
+const plan = usePlanStore()
 const demoAvailable = import.meta.env.VITE_DEMO_MODE === 'true'
 const toggleError = ref('')
+const feedbackEvent = ref(null)
 
-onMounted(() => risk.start())
+onMounted(async () => {
+  risk.start(biz.business.id)
+  try { feedbackEvent.value = (await api.get('/notifications/pending-feedback/')).event } catch { /* opcional */ }
+})
 onUnmounted(() => risk.stop())
+watch(() => biz.business?.id, (id) => id && risk.start(id))
 
 const pad = (n) => String(n).padStart(2, '0')
 const level = computed(() => risk.data?.level ?? 'none')
@@ -29,8 +36,7 @@ const levelLabel = computed(() =>
 )
 const warningText = computed(() => {
   const names = (risk.data?.hazards ?? []).map((h) => (h === 'chuva' ? 'da chuva forte' : 'do vento forte'))
-  if (!names.length) return 'do evento'
-  return names.join(' e ')
+  return names.length ? names.join(' e ') : 'do evento'
 })
 const arriveVerb = computed(() => ((risk.data?.hazards ?? []).length > 1 ? 'chegarem' : 'chegar'))
 const timeText = computed(() => {
@@ -47,6 +53,21 @@ async function onToggle(item) {
   } catch (e) {
     toggleError.value = errorMessage(e)
   }
+}
+
+// Avisar a equipe pelo WhatsApp: abre o app com a mensagem pronta (sem precisar de integração paga).
+function shareWhatsApp() {
+  const steps = biz.nextSteps.map((s, i) => `${i + 1}) ${s.title}`).join('\n')
+  const when = risk.parts && risk.msLeft > 0 ? `em cerca de ${timeText.value}` : 'nas próximas horas'
+  const text = `Escudo Comercial: risco de temporal ${when} em ${biz.business.name}. Façam agora:\n${steps}\n\n` +
+    'Em risco de vida: 193 (Bombeiros) ou 199 (Defesa Civil).'
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener')
+}
+
+async function answerFeedback(enough) {
+  const id = feedbackEvent.value.id
+  feedbackEvent.value = null
+  try { await api.post(`/notifications/events/${id}/feedback/`, { enough_weather_app: enough }) } catch { /* opcional */ }
 }
 </script>
 
@@ -101,12 +122,19 @@ async function onToggle(item) {
           <p v-else class="mt-3">Há um aviso ativo para a sua região, sem horário definido. Comece pelo plano de ação.</p>
         </div>
 
+        <RouterLink v-if="risk.data.power_outage_risk" to="/apagao" class="mt-4 flex items-center gap-2 rounded-xl bg-amber-400 px-4 py-3 font-semibold text-slate-900">
+          <ZapOff class="size-5" aria-hidden="true" /> Risco de queda de energia: abra o Modo Apagão
+        </RouterLink>
+
         <ul v-if="risk.data.alerts.length" class="mt-4 space-y-1 border-t border-white/15 pt-3 text-sm text-slate-200">
           <li v-for="(a, i) in risk.data.alerts" :key="i">
             <strong>{{ a.source }}:</strong> {{ a.title }} ({{ scopeText[a.scope] }})
           </li>
         </ul>
-        <p class="mt-3 text-xs text-slate-300">Fontes: {{ risk.data.sources.join(' e ') }}</p>
+        <p class="mt-3 text-xs text-slate-300">
+          Fontes: {{ risk.data.sources.join(' e ') }}.
+          {{ risk.data.personalized ? 'Alertas ajustados ao seu tipo de negócio.' : 'Alertas básicos.' }}
+        </p>
       </div>
 
       <div v-if="demoAvailable" class="mt-4 flex flex-wrap gap-2 border-t border-white/15 pt-3">
@@ -115,10 +143,33 @@ async function onToggle(item) {
       </div>
     </section>
 
+    <!-- Pergunta pós-evento (mede a hipótese do projeto) -->
+    <section v-if="feedbackEvent" class="card border-shield-700">
+      <p class="font-semibold">O alerta chegou antes do temporal. O aplicativo de clima comum já teria resolvido para você?</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button class="btn-secondary" @click="answerFeedback(true)">Sim, já bastaria</button>
+        <button class="btn-primary" @click="answerFeedback(false)">Não, o Escudo ajudou mais</button>
+      </div>
+    </section>
+
+    <!-- Os 3 passos mais importantes agora -->
+    <section v-if="biz.nextSteps.length" class="rounded-2xl border-2 border-shield-800 bg-white p-4">
+      <ChecklistGroup title="Faça já estes 3 passos" hint="Os mais importantes agora, com as pessoas em primeiro lugar."
+                      :items="biz.nextSteps" @toggle="onToggle" />
+      <button class="btn-secondary mt-4 w-full" @click="shareWhatsApp">
+        <MessageCircle class="size-4" aria-hidden="true" /> Avisar a equipe pelo WhatsApp
+      </button>
+    </section>
+    <section v-else class="card text-center">
+      <ShieldCheck class="mx-auto size-8 text-emerald-600" aria-hidden="true" />
+      <p class="mt-2 font-display text-lg font-bold">Plano de ação completo</p>
+      <p class="text-slate-600">Você já concluiu todos os passos. Mantenha o registro preventivo em dia.</p>
+    </section>
+
     <!-- Progresso -->
     <section class="card">
       <div class="flex items-center justify-between gap-3">
-        <h2 class="font-display text-lg font-bold">Seu plano de ação</h2>
+        <h2 class="font-display text-lg font-bold">Seu plano de ação completo</h2>
         <span class="text-sm font-semibold text-shield-800">{{ biz.doneCount }} de {{ biz.checklist.length }} feitos</span>
       </div>
       <div
@@ -130,18 +181,14 @@ async function onToggle(item) {
       <p v-if="toggleError" role="alert" class="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{{ toggleError }}</p>
     </section>
 
-    <ChecklistGroup
-      title="Primeiro, as pessoas"
-      hint="Faça estes passos antes de qualquer outro."
-      :items="biz.people"
-      @toggle="onToggle"
-    />
-    <ChecklistGroup
-      title="Depois, estoque e equipamentos"
-      hint="Adaptado ao seu ramo e aos itens que você cadastrou."
-      :items="biz.assets"
-      @toggle="onToggle"
-    />
+    <ChecklistGroup title="Primeiro, as pessoas" hint="Faça estes passos antes de qualquer outro."
+                    :items="biz.people" @toggle="onToggle" />
+    <ChecklistGroup title="Depois, estoque e equipamentos" hint="Adaptado ao seu ramo e aos itens que você cadastrou."
+                    :items="biz.assets" @toggle="onToggle" />
+
+    <RouterLink v-if="!plan.isPro && plan.data" to="/plano" class="block rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+      Você está no plano gratuito. O <strong>Pro</strong> libera o Modo Apagão, fotos ilimitadas, mais endereços e alertas ajustados ao seu tipo de negócio.
+    </RouterLink>
 
     <p class="rounded-xl bg-white p-4 text-sm text-slate-700">
       Risco imediato à vida? Ligue

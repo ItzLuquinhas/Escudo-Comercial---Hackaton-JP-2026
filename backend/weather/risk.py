@@ -3,29 +3,31 @@ import time
 
 from django.conf import settings
 
+from .profiles import base_thresholds
+
 NAMES = {0: "none", 1: "attention", 2: "severe"}
 
 
-def _hour_level(hour, cfg):
-    if hour["rain"] >= cfg["RAIN_SEVERE_MM_H"] or hour["gust"] >= cfg["GUST_SEVERE_KMH"]:
+def _hour_level(hour, t):
+    if hour["rain"] >= t["rain_severe"] or hour["gust"] >= t["gust_severe"]:
         return 2
-    if hour["rain"] >= cfg["RAIN_WARN_MM_H"] or hour["gust"] >= cfg["GUST_WARN_KMH"]:
+    if hour["rain"] >= t["rain_warn"] or hour["gust"] >= t["gust_warn"]:
         return 1
     return 0
 
 
-def assess(forecast, alerts, inmet_ok=True, now=None, horizon_hours=24):
-    cfg = settings.WEATHER
+def assess(forecast, alerts, inmet_ok=True, now=None, horizon_hours=24, thresholds=None, power_sensitive=False):
+    t = thresholds or base_thresholds(settings.WEATHER)
     now = time.time() if now is None else now
     window = [h for h in forecast if now < h["time"] <= now + (horizon_hours + 1) * 3600]
-    flagged = [(h, _hour_level(h, cfg)) for h in window]
+    flagged = [(h, _hour_level(h, t)) for h in window]
     flagged = [(h, lv) for h, lv in flagged if lv > 0]
 
     level = max((lv for _, lv in flagged), default=0)
     hazards = []
-    if any(h["rain"] >= cfg["RAIN_WARN_MM_H"] for h, _ in flagged):
+    if any(h["rain"] >= t["rain_warn"] for h, _ in flagged):
         hazards.append("chuva")
-    if any(h["gust"] >= cfg["GUST_WARN_KMH"] for h, _ in flagged):
+    if any(h["gust"] >= t["gust_warn"] for h, _ in flagged):
         hazards.append("vento")
 
     starts_at = None
@@ -46,6 +48,8 @@ def assess(forecast, alerts, inmet_ok=True, now=None, horizon_hours=24):
         "max_gust_kmh": round(max((h["gust"] for h in window), default=0)),
         "alerts": alerts,
         "sources": ["Open-Meteo"] + (["INMET"] if inmet_ok else []),
+        # Heurística: queda de energia costuma acompanhar vento forte ou temporal severo.
+        "power_outage_risk": bool(power_sensitive and level > 0 and ("vento" in hazards or level == 2)),
         "generated_at": int(now),
         "demo": False,
     }
@@ -61,6 +65,7 @@ def demo_storm(now=None):
         "max_gust_kmh": 78,
         "alerts": [{"title": "Simulação: chuvas intensas e ventos fortes", "severity": 2, "scope": "city", "source": "Simulação"}],
         "sources": ["Simulação"],
+        "power_outage_risk": True,
         "generated_at": int(now),
         "demo": True,
     }

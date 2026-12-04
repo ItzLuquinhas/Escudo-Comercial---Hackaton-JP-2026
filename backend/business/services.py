@@ -12,3 +12,8 @@ def sync_checklist(business):
             code=item["code"],
             defaults={k: item[k] for k in ("priority", "order", "title", "description")},
         )
+
+
+def next_steps(business, n=3):
+    """Os próximos n passos ainda não feitos (pessoas primeiro): a 'ação de 3 passos' da hipótese."""
+    return list(business.checklist.filter(done=False).order_by("priority", "order", "id")[:n])

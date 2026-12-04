@@ -2,11 +2,11 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
+const proxy = { '/api': 'http://127.0.0.1:8000' }
+
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
-  server: {
-    port: 5173,
-    // O navegador fala só com :5173; o Vite repassa /api para o Django. Assim os cookies funcionam sem CORS.
-    proxy: { '/api': 'http://127.0.0.1:8000' },
-  },
+  // O navegador fala só com a porta do Vite; ele repassa /api para o Django. Assim os cookies funcionam sem CORS.
+  server: { port: 5173, proxy },
+  preview: { port: 4173, proxy },
 })

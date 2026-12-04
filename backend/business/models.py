@@ -10,9 +10,9 @@ class Sector(models.TextChoices):
 
 
 class Business(models.Model):
-    """Perfil rápido de vulnerabilidade do pequeno negócio (um por usuário nesta fase)."""
+    """Estabelecimento (endereço). O plano gratuito permite um; o Pro permite vários."""
 
-    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="business")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="businesses")
     name = models.CharField("nome", max_length=120)
     sector = models.CharField("ramo", max_length=20, choices=Sector.choices, default=Sector.FOOD)
     street = models.CharField("endereço", max_length=160)
@@ -31,6 +31,9 @@ class Business(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
 
     def __str__(self):
         return self.name

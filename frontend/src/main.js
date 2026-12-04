@@ -7,3 +7,8 @@ import App from './App.vue'
 import router from './router'
 
 createApp(App).use(createPinia()).use(router).mount('#app')
+
+// O service worker (offline + notificações push) só é ativado na versão de produção.
+if ('serviceWorker' in navigator && import.meta.env.PROD && import.meta.env.VITE_NATIVE !== 'true') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}))
+}
